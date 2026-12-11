@@ -41,6 +41,14 @@ static RENAME_RULES: &[(&str, RenameRule)] = &[
     ("SCREAMING-KEBAB-CASE", ScreamingKebabCase),
 ];
 
+fn lowercase_first(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
+        _ => String::new(),
+    }
+}
+
 impl RenameRule {
     pub fn from_str(rename_all_str: &str) -> Result<Self, ParseError> {
         for (name, rule) in RENAME_RULES {
@@ -57,20 +65,20 @@ impl RenameRule {
     pub fn apply_to_variant(self, variant: &str) -> String {
         match self {
             None | PascalCase => variant.to_owned(),
-            LowerCase => variant.to_ascii_lowercase(),
-            UpperCase => variant.to_ascii_uppercase(),
-            CamelCase => variant[..1].to_ascii_lowercase() + &variant[1..],
+            LowerCase => variant.to_lowercase(),
+            UpperCase => variant.to_uppercase(),
+            CamelCase => lowercase_first(variant),
             SnakeCase => {
                 let mut snake = String::new();
                 for (i, ch) in variant.char_indices() {
                     if i > 0 && ch.is_uppercase() {
                         snake.push('_');
                     }
-                    snake.push(ch.to_ascii_lowercase());
+                    snake.extend(ch.to_lowercase());
                 }
                 snake
             }
-            ScreamingSnakeCase => SnakeCase.apply_to_variant(variant).to_ascii_uppercase(),
+            ScreamingSnakeCase => SnakeCase.apply_to_variant(variant).to_uppercase(),
             KebabCase => SnakeCase.apply_to_variant(variant).replace('_', "-"),
             ScreamingKebabCase => ScreamingSnakeCase
                 .apply_to_variant(variant)
@@ -82,7 +90,7 @@ impl RenameRule {
     pub fn apply_to_field(self, field: &str) -> String {
         match self {
             None | LowerCase | SnakeCase => field.to_owned(),
-            UpperCase => field.to_ascii_uppercase(),
+            UpperCase => field.to_uppercase(),
             PascalCase => {
                 let mut pascal = String::new();
                 let mut capitalize = true;
@@ -90,7 +98,7 @@ impl RenameRule {
                     if ch == '_' {
                         capitalize = true;
                     } else if capitalize {
-                        pascal.push(ch.to_ascii_uppercase());
+                        pascal.extend(ch.to_uppercase());
                         capitalize = false;
                     } else {
                         pascal.push(ch);
@@ -98,11 +106,8 @@ impl RenameRule {
                 }
                 pascal
             }
-            CamelCase => {
-                let pascal = PascalCase.apply_to_field(field);
-                pascal[..1].to_ascii_lowercase() + &pascal[1..]
-            }
-            ScreamingSnakeCase => field.to_ascii_uppercase(),
+            CamelCase => lowercase_first(&PascalCase.apply_to_field(field)),
+            ScreamingSnakeCase => field.to_uppercase(),
             KebabCase => field.replace('_', "-"),
             ScreamingKebabCase => ScreamingSnakeCase.apply_to_field(field).replace('_', "-"),
         }
@@ -197,4 +202,14 @@ fn rename_fields() {
         assert_eq!(KebabCase.apply_to_field(original), kebab);
         assert_eq!(ScreamingKebabCase.apply_to_field(original), screaming_kebab);
     }
+}
+
+#[test]
+fn rename_non_ascii() {
+    // Case conversion must not split multi-byte characters at a byte boundary.
+    assert_eq!(CamelCase.apply_to_variant("Éa"), "éa");
+    assert_eq!(CamelCase.apply_to_field("项目名称"), "项目名称");
+    assert_eq!(PascalCase.apply_to_field("项目名称"), "项目名称");
+    assert_eq!(SnakeCase.apply_to_variant("Éa"), "éa");
+    assert_eq!(ScreamingSnakeCase.apply_to_variant("Éa"), "ÉA");
 }
