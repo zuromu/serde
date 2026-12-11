@@ -407,7 +407,25 @@ impl<'a> fmt::Display for Unexpected<'a> {
             Signed(i) => write!(formatter, "integer `{i}`"),
             Float(f) => write!(formatter, "floating point `{}`", WithDecimalPoint(f)),
             Char(c) => write!(formatter, "character `{c}`"),
-            Str(s) => write!(formatter, "string {s:?}"),
+            Str(s) => {
+                // Quote at most this many bytes so that a type error on a
+                // huge string does not produce an equally huge message.
+                const MAX_QUOTED: usize = 256;
+                if s.len() <= MAX_QUOTED {
+                    write!(formatter, "string {s:?}")
+                } else {
+                    let mut end = MAX_QUOTED;
+                    while !s.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    write!(
+                        formatter,
+                        "string {:?}... and {} more bytes",
+                        &s[..end],
+                        s.len() - end,
+                    )
+                }
+            }
             Bytes(_) => formatter.write_str("byte array"),
             Unit => formatter.write_str("unit value"),
             Option => formatter.write_str("Option value"),
@@ -2388,5 +2406,36 @@ impl Display for WithDecimalPoint {
             tri!(write!(formatter, "{}", self.0));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Unexpected;
+
+    #[test]
+    fn string_error_quotes_short_string_in_full() {
+        assert_eq!(Unexpected::Str("hello").to_string(), "string \"hello\"");
+    }
+
+    #[test]
+    fn string_error_caps_quoted_part() {
+        let long = "\u{7f}".repeat(1 << 20);
+        let message = Unexpected::Str(&long).to_string();
+        assert!(
+            message.len() < 2000,
+            "message is {} bytes for a 1 MiB string",
+            message.len(),
+        );
+        assert!(message.ends_with("... and 1048320 more bytes"), "{message}");
+    }
+
+    #[test]
+    fn string_error_cuts_at_char_boundary() {
+        let s = format!("{}é", "a".repeat(255));
+        assert_eq!(
+            Unexpected::Str(&s).to_string(),
+            format!("string {:?}... and 2 more bytes", "a".repeat(255)),
+        );
     }
 }
